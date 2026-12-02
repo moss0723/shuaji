@@ -205,6 +205,54 @@ def scan_kconfig_refs(root):
                 continue
 
 
+def stub_missing_subdir_makefiles(root):
+    """Create empty Makefiles for subdirectories that a parent Makefile builds.
+
+    OnePlus ships rules like `obj-$(CONFIG_X) += rootguard/` while the
+    rootguard directory contains no Makefile, so kbuild aborts with
+    "No rule to make target '.../rootguard/Makefile'".
+    """
+    SUBDIR_RE = re.compile(r'^\s*obj-(?:\$\([^)]*\)|\S+)\s*\+?=\s*(.+)$')
+    fixed = 0
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+        mk = None
+        for cand in ("Makefile", "Kbuild"):
+            p = os.path.join(dirpath, cand)
+            if os.path.isfile(p):
+                mk = p
+                break
+        if not mk:
+            continue
+        try:
+            with open(mk, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        for line in lines:
+            m = SUBDIR_RE.match(line)
+            if not m:
+                continue
+            for tok in m.group(1).split():
+                if not tok.endswith("/"):
+                    continue
+                sub = os.path.join(dirpath, tok.rstrip("/"))
+                if not os.path.isdir(sub):
+                    continue
+                if os.path.isfile(os.path.join(sub, "Makefile")) or \
+                   os.path.isfile(os.path.join(sub, "Kbuild")):
+                    continue
+                # only stub directories that exist but carry no build file
+                with open(os.path.join(sub, "Makefile"), "w", encoding="utf-8") as fh:
+                    fh.write("# placeholder: OnePlus OSS omits this Makefile\n")
+                report["stubs"].append(
+                    os.path.relpath(os.path.join(sub, "Makefile"), root))
+                log(f"[mkfile] stubbed {os.path.relpath(sub, root)}/Makefile")
+                fixed += 1
+    return fixed
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
     root = os.path.abspath(root)
@@ -215,6 +263,9 @@ def main():
 
     n3 = stub_vendor_linkfiles(root)
     log(f"vendor link-files stubbed: {n3}")
+
+    n4 = stub_missing_subdir_makefiles(root)
+    log(f"missing subdir Makefiles stubbed: {n4}")
 
     n2 = force_repair_known_dirs(root)
     log(f"known dirs force-repaired: {n2}")
