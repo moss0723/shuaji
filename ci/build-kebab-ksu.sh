@@ -114,7 +114,11 @@ if [ -f "$ENVCFG" ]; then
       OPLUS_FEATURE_ORMS \
       OPLUS_FEATURE_OITHMB_INTEGRATION \
       OPLUS_FEATURE_PLATFORM \
-      OPLUS_FEATURE_ATLAS
+      OPLUS_FEATURE_ATLAS \
+      OPLUS_FEATURE_MEMORY_ISOLATE \
+      OPLUS_FEATURE_SELINUX_CONTROL_LOG \
+      OPLUS_FEATURE_SELINUX_CONTEXTS \
+      OPLUS_FEATURE_SELINUX_DEBUG_BUILD
   do
     before=$(grep -c "$feat" "$ENVCFG" 2>/dev/null || echo 0)
     # delete whole lines whose only content is the feature name plus optional
@@ -162,7 +166,11 @@ if [ -f "$FEATURES_MK" ]; then
       OPLUS_FEATURE_ORMS \
       OPLUS_FEATURE_OITHMB_INTEGRATION \
       OPLUS_FEATURE_PLATFORM \
-      OPLUS_FEATURE_ATLAS
+      OPLUS_FEATURE_ATLAS \
+      OPLUS_FEATURE_MEMORY_ISOLATE \
+      OPLUS_FEATURE_SELINUX_CONTROL_LOG \
+      OPLUS_FEATURE_SELINUX_CONTEXTS \
+      OPLUS_FEATURE_SELINUX_DEBUG_BUILD
   do
     if grep -qE "^${feat}=" "$FEATURES_MK"; then
       sed -i "s|^${feat}=.*|${feat}:=no|" "$FEATURES_MK"
@@ -255,6 +263,123 @@ mkdir_real fs/osdcardfs
 
 echo "--- sched_assist shims in place ---"
 ls -l "$SHIM_DIR" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# Batch of vendor headers/paths that the public drop references but does not
+# ship. Each entry: <path> :: <kind>.  "hdr" gets an include-guarded empty
+# header, "c" gets an empty translation unit.
+create_shim() {
+  p="$1"; kind="$2"
+  if [ -L "$p" ] || [ -f "$p" ]; then rm -f "$p"; fi
+  mkdir_real "$(dirname "$p")"
+  if [ "$kind" = "c" ]; then
+    cat > "$p" <<'EMPTYTU'
+/* shim: empty translation unit
+ * OnePlus does not publish the vendor implementation of this file.
+ * An empty TU still produces a valid .o for `obj-y += name.o` rules.
+ */
+EMPTYTU
+  else
+    guard="_OPLUS_SHIM_$(echo "$p" | tr 'a-z./-' 'A-Z___')"
+    {
+      echo "/* shim: vendor header not published by OnePlus */"
+      echo "#ifndef $guard"
+      echo "#define $guard"
+      echo "#endif"
+    } > "$p"
+  fi
+  echo "  shim $p"
+}
+
+# headers pulled in unconditionally by core subsystems
+create_shim "include/soc/oplus/system/proc.h"      hdr
+
+# kernel/printk/printk.c uses get_boot_mode() and MSM_BOOT_MODE__* under
+# OPLUS_BUG_STABILITY. Report a normal boot so logging behaves as on retail.
+mkdir_real "include/soc/oplus/system"
+if [ ! -f include/soc/oplus/system/boot_mode.h ]; then
+  cat > include/soc/oplus/system/boot_mode.h <<'BOOTMODE'
+/* shim: vendor header not published by OnePlus
+ * kernel/printk/printk.c queries the boot mode under OPLUS_BUG_STABILITY.
+ * Report NORMAL so printk keeps stock behaviour.
+ */
+#ifndef _OPLUS_BOOT_MODE_SHIM_H
+#define _OPLUS_BOOT_MODE_SHIM_H
+
+enum {
+	MSM_BOOT_MODE__NORMAL = 0,
+	MSM_BOOT_MODE__FASTBOOT = 1,
+	MSM_BOOT_MODE__RECOVERY = 2,
+	MSM_BOOT_MODE__FACTORY = 3,
+	MSM_BOOT_MODE__RF = 4,
+	MSM_BOOT_MODE__WLAN = 5,
+	MSM_BOOT_MODE__CHARGING = 6,
+};
+
+static inline int get_boot_mode(void)
+{
+	return MSM_BOOT_MODE__NORMAL;
+}
+
+#endif /* _OPLUS_BOOT_MODE_SHIM_H */
+BOOTMODE
+  echo "  shim include/soc/oplus/system/boot_mode.h"
+fi
+
+# fs/proc/meminfo.c includes <linux/healthinfo/ion.h> unconditionally and, when
+# CONFIG_ION=y (it is), reads global_zone_page_state(NR_IONCACHE_PAGES).
+# The enum entry lives in include/linux/mmzone.h behind OPLUS_FEATURE_HEALTHINFO,
+# which we disabled -- but meminfo.c's *use* is guarded only by CONFIG_ION, so
+# the enumerator must exist unconditionally. Drop the guard in mmzone.h.
+if [ -f include/linux/mmzone.h ] && ! grep -q 'NR_IONCACHE_PAGES[^_]' include/linux/mmzone.h; then
+  if grep -q 'NR_IONCACHE_PAGES' include/linux/mmzone.h; then
+    # entry exists but is inside an #ifdef block; unwrap that specific block
+    python3 - <<'PYEOF'
+import re, io
+p = "include/linux/mmzone.h"
+src = open(p, encoding="utf-8", errors="replace").read()
+# turn  #ifdef OPLUS_FEATURE_HEALTHINFO\n<ws>NR_IONCACHE_PAGES,\n#endif
+# into a bare  NR_IONCACHE_PAGES,
+pat = re.compile(
+    r'#ifdef\s+OPLUS_FEATURE_HEALTHINFO\s*\n(\s*NR_IONCACHE_PAGES,\s*\n)#endif[^\n]*\n')
+new, n = pat.subn(r'\1', src)
+if n:
+    open(p, "w", encoding="utf-8").write(new)
+    print(f"  unwrapped NR_IONCACHE_PAGES guard in mmzone.h ({n} site)")
+else:
+    print("  pattern not matched; leaving mmzone.h untouched")
+PYEOF
+  else
+    echo "  NR_IONCACHE_PAGES absent from mmzone.h -- adding explicitly"
+    sed -i 's|^\tNR_VM_ZONE_STAT_ITEMS };|\tNR_IONCACHE_PAGES,\n\tNR_VM_ZONE_STAT_ITEMS };|' include/linux/mmzone.h
+  fi
+fi
+grep -n 'NR_IONCACHE_PAGES' include/linux/mmzone.h || true
+
+mkdir_real "include/linux/healthinfo"
+if [ ! -f include/linux/healthinfo/ion.h ]; then
+  cat > include/linux/healthinfo/ion.h <<'IONHDR'
+/* shim: vendor header not published by OnePlus
+ * fs/proc/meminfo.c includes this for the "IonTotalCache" counter.
+ */
+#ifndef _OPLUS_HEALTHINFO_ION_SHIM_H
+#define _OPLUS_HEALTHINFO_ION_SHIM_H
+
+#include <linux/vmstat.h>
+#include <linux/mm.h>
+
+#endif /* _OPLUS_HEALTHINFO_ION_SHIM_H */
+IONHDR
+  echo "  shim include/linux/healthinfo/ion.h"
+fi
+if [ ! -f include/linux/healthinfo/healthinfo.h ]; then
+  printf '/* shim: vendor header not published by OnePlus */\n#ifndef _OPLUS_HEALTHINFO_SHIM_H\n#define _OPLUS_HEALTHINFO_SHIM_H\n#endif\n' \
+    > include/linux/healthinfo/healthinfo.h
+fi
+
+# mm/process_mm_reclaim_weak.o is built in BOTH branches of an if/else in
+# mm/Makefile, so the source must exist regardless of the feature switch.
+create_shim "mm/process_mm_reclaim_weak.c" c
 
 # ---------------------------------------------------------------------------
 # kernel/irq/cpuhotplug.c includes <soc/oplus/system/oplus_project.h>
