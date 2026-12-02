@@ -1,0 +1,202 @@
+#!/bin/bash
+# ============================================================
+# OnePlus 8T (kebab / KB2000) KernelSU-Next kernel build
+#   target : ColorOS 13.1.0.186 (CN01) F.73, Android 13
+#   kernel : 4.19.157-perf+  (non-GKI, Qualcomm kona / SM8250)
+#   output : AnyKernel3 zip carrying the KSU-enabled kernel image
+# ============================================================
+set -euo pipefail
+
+KSU_REPO="${KSU_REPO:-https://github.com/KernelSU-Next/KernelSU-Next}"
+KSU_REF="${KSU_REF:-legacy}"
+KERNEL_REPO="${KERNEL_REPO:-https://github.com/OnePlusOSS/android_kernel_oneplus_sm8250}"
+KERNEL_REF="${KERNEL_REF:-oneplus/sm8250_t_13.1_op8}"
+DEFCONFIG="${DEFCONFIG:-vendor/kona-perf_defconfig}"
+
+ROOT="$(pwd)"
+KERNEL_DIR="$ROOT/kernel_work"
+OUT_DIR="$ROOT/out"
+ART_DIR="$ROOT/artifacts"
+TC_DIR="$ROOT/toolchain"
+mkdir -p "$ART_DIR"
+
+export ARCH=arm64
+export SUBARCH=arm64
+export PATH="$TC_DIR/bin:$PATH"
+
+# ---------------------------------------------------------------- toolchain
+echo "::group::toolchain"
+if [ ! -x "$TC_DIR/bin/clang" ]; then
+  mkdir -p "$TC_DIR"
+  ok=0
+  for url in \
+    "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r353983c.tar.gz" \
+    "https://github.com/GrapheneOS/clang/releases/download/r353983c/clang-r353983c.tar.gz" ; do
+    echo "trying $url"
+    if curl -fsSL --retry 3 --connect-timeout 20 -o /tmp/clang.tar.gz "$url"; then
+      if tar -xzf /tmp/clang.tar.gz -C "$TC_DIR" 2>/dev/null; then ok=1; break; fi
+    fi
+  done
+  [ "$ok" = "1" ] || { echo "clang download failed"; exit 1; }
+fi
+clang --version | head -2
+which aarch64-linux-gnu-gcc || { echo "need gcc-aarch64-linux-gnu"; exit 1; }
+echo "::endgroup::"
+
+# ---------------------------------------------------------------- kernel src
+echo "::group::clone kernel"
+if [ ! -d "$KERNEL_DIR/.git" ]; then
+  git clone --depth=1 --single-branch --branch "$KERNEL_REF" "$KERNEL_REPO" "$KERNEL_DIR"
+fi
+cd "$KERNEL_DIR"
+echo "HEAD: $(git rev-parse HEAD)"
+echo "ver : $(grep -m1 '^VERSION' Makefile) $(grep -m1 '^PATCHLEVEL' Makefile) $(grep -m1 '^SUBLEVEL' Makefile)"
+echo "::endgroup::"
+
+# ---------------------------------------------------------------- KernelSU
+echo "::group::integrate KernelSU-Next"
+cd "$KERNEL_DIR"
+if [ ! -d KernelSU-Next/.git ]; then
+  git clone --depth=1 --single-branch --branch "$KSU_REF" "$KSU_REPO" KernelSU-Next
+else
+  git -C KernelSU-Next fetch --depth=1 origin "$KSU_REF" && git -C KernelSU-Next checkout FETCH_HEAD
+fi
+echo "KSU HEAD: $(git -C KernelSU-Next rev-parse HEAD)"
+
+rm -rf drivers/kernelsu
+# absolute symlink: survives any cwd, no realpath dependency
+ln -sfn "$KERNEL_DIR/KernelSU-Next/kernel" drivers/kernelsu
+ls -ld drivers/kernelsu
+test -f drivers/kernelsu/Kconfig || { echo "KSU Kconfig missing"; exit 1; }
+
+grep -q 'kernelsu' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || \
+  sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+tail -2 drivers/Makefile
+echo "::endgroup::"
+
+# ---------------------------------------------------------------- defconfig
+echo "::group::defconfig"
+DCFG="arch/arm64/configs/$DEFCONFIG"
+test -f "$DCFG" || { echo "defconfig not found: $DCFG"; ls arch/arm64/configs/vendor; exit 1; }
+
+add_cfg() {
+  local k="$1" v="$2"
+  if grep -q "^${k}=" "$DCFG"; then
+    sed -i "s|^${k}=.*|${k}=${v}|" "$DCFG"
+  elif grep -q "^# ${k} is not set" "$DCFG"; then
+    sed -i "s|^# ${k} is not set|${k}=${v}|" "$DCFG"
+  else
+    echo "${k}=${v}" >> "$DCFG"
+  fi
+}
+
+# 4.19 is non-GKI. KSU_KPROBES_HOOK refuses kernels below 5.10, so the
+# syscall-table hook is the correct path for kona.
+add_cfg CONFIG_KSU y
+add_cfg CONFIG_KSU_MANUAL_HOOK n
+add_cfg CONFIG_KSU_SYSCALL_TABLE_HOOK y
+add_cfg CONFIG_KALLSYMS y
+add_cfg CONFIG_KALLSYMS_ALL y
+# keep "4.19.157-perf+" so vendor module vermagic still matches
+add_cfg CONFIG_LOCALVERSION '"-perf"'
+
+grep -E '^CONFIG_(KSU|KALLSYMS|LOCALVERSION)' "$DCFG"
+echo "::endgroup::"
+
+# ---------------------------------------------------------------- build
+echo "::group::configure"
+MAKE_COMMON=(O="$OUT_DIR"
+  CC=clang
+  CLANG_TRIPLE=aarch64-linux-gnu-
+  CROSS_COMPILE=aarch64-linux-gnu-
+  CROSS_COMPILE_ARM32=arm-linux-gnueabi-)
+
+make "${MAKE_COMMON[@]}" "$DEFCONFIG"
+
+# enforce after defconfig merge
+./scripts/config --file "$OUT_DIR/.config" -e KSU -e KSU_SYSCALL_TABLE_HOOK
+./scripts/config --file "$OUT_DIR/.config" -e KALLSYMS -e KALLSYMS_ALL
+./scripts/config --file "$OUT_DIR/.config" -d KSU_MANUAL_HOOK
+./scripts/config --file "$OUT_DIR/.config" --set-str LOCALVERSION "-perf"
+
+make "${MAKE_COMMON[@]}" olddefconfig
+
+grep -E '^CONFIG_(KSU|KALLSYMS|LOCALVERSION|MODULE_SIG_FORCE|MODVERSIONS)' "$OUT_DIR/.config"
+echo "::endgroup::"
+
+echo "::group::compile"
+make -j"$(nproc)" "${MAKE_COMMON[@]}" Image.gz Image
+echo "::endgroup::"
+
+# ---------------------------------------------------------------- pick image
+echo "::group::collect"
+BOOT_DIR="$OUT_DIR/arch/arm64/boot"
+ls -la "$BOOT_DIR" | head -20
+
+KIMG=""
+# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE is not set on kebab: the DTB lives in
+# the dtbo partition, not appended to the kernel. So Image.gz is the target.
+for c in "$BOOT_DIR/Image.gz-dtb" "$BOOT_DIR/Image.gz" "$BOOT_DIR/Image"; do
+  [ -f "$c" ] && { KIMG="$c"; break; }
+done
+[ -n "$KIMG" ] || { echo "no kernel image produced"; exit 1; }
+echo "kernel image: $KIMG ($(stat -c%s "$KIMG") bytes)"
+cp "$KIMG" "$ART_DIR/$(basename "$KIMG")"
+echo "::endgroup::"
+
+# ---------------------------------------------------------------- AK3 zip
+echo "::group::anykernel3"
+cd "$ROOT"
+[ -d AnyKernel3 ] || git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
+cd AnyKernel3
+rm -rf .git
+cp "$KIMG" "./$(basename "$KIMG")"
+
+cat > anykernel.sh <<'AK'
+### AnyKernel3 Ramdisk Mod Script
+## OnePlus 8T (kebab) — ColorOS 13.1.0.186 / Android 13
+
+properties() { '
+kernel.string=KernelSU-Next for OnePlus 8T (ColorOS 13.1.0.186)
+do.devicecheck=1
+do.modules=0
+do.systemless=0
+do.cleanup=1
+do.cleanuponabort=1
+device.name1=kebab
+device.name2=KB2000
+device.name3=OnePlus8T
+device.name4=
+device.name5=
+supported.versions=
+supported.patchlevels=
+supported.vendorpatchlevels=
+'; }
+
+boot_attributes() {
+set_perm_recursive 0 0 755 644 $RAMDISK/*;
+set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+}
+
+# A/B device: boot only
+BLOCK=/dev/block/bootdevice/by-name/boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+
+. tools/ak3-core.sh;
+
+split_boot;
+flash_boot;
+AK
+
+ZIP="$ART_DIR/KernelSU-Next-kebab-OOS13.1.0.186-$(date +%Y%m%d).zip"
+rm -f "$ZIP"
+zip -r9 "$ZIP" . -x '.git/*' '*.zip' >/dev/null
+echo "ak3 zip: $ZIP ($(stat -c%s "$ZIP") bytes)"
+echo "::endgroup::"
+
+echo "::group::artifacts"
+ls -la "$ART_DIR"
+echo "::endgroup::"
