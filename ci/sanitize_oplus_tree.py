@@ -55,6 +55,47 @@ def repair_broken_symlinks(root):
     return fixed
 
 
+# Paths that are known to be dangling vendor links in the public OnePlus drop.
+# Handled explicitly because os.walk lists a broken dir symlink under dirnames
+# only when it survives into the listing; belt-and-braces for the ones that
+# actually break kconfig.
+FORCE_DIRS = [
+    "kernel/sched_assist",
+    "kernel/tuning",
+    "block/uxio_first",
+]
+
+
+def force_repair_known_dirs(root):
+    fixed = 0
+    for rel in FORCE_DIRS:
+        p = os.path.join(root, rel)
+        if os.path.islink(p):
+            target = os.readlink(p)
+            os.unlink(p)
+            report["symlinks"].append((rel, target))
+            log(f"[force] removed symlink {rel} -> {target}")
+            fixed += 1
+        elif os.path.isfile(p):
+            os.unlink(p)
+            log(f"[force] removed stray file {rel}")
+            fixed += 1
+        if not os.path.isdir(p):
+            os.makedirs(p, exist_ok=True)
+            log(f"[force] created directory {rel}")
+        kc = os.path.join(p, "Kconfig")
+        if not os.path.isfile(kc):
+            with open(kc, "w", encoding="utf-8") as fh:
+                fh.write(STUB)
+            report["stubs"].append(f"{rel}/Kconfig")
+            log(f"[force] stubbed {rel}/Kconfig")
+        mf = os.path.join(p, "Makefile")
+        if not os.path.isfile(mf):
+            with open(mf, "w", encoding="utf-8") as fh:
+                fh.write(MAKEFILE_STUB)
+    return fixed
+
+
 def ensure_stub(root, rel_target):
     """Create <rel_target> as a directory with stub Kconfig/Makefile."""
     full = os.path.join(root, rel_target)
@@ -73,7 +114,11 @@ def ensure_stub(root, rel_target):
 
 
 def scan_kconfig_refs(root):
-    """Yield (kconfig_file, referenced_path) for every source directive."""
+    """Yield (kconfig_file, lineno, referenced_path, abs_target) for every source directive.
+
+    IMPORTANT: in Linux kconfig, `source "path/Kconfig"` paths are ALWAYS
+    relative to the tree root, never to the directory of the including file.
+    """
     for dirpath, dirnames, filenames in os.walk(root, topdown=True):
         if ".git" in dirnames:
             dirnames.remove(".git")
@@ -81,7 +126,6 @@ def scan_kconfig_refs(root):
             if not (name == "Kconfig" or name.startswith("Kconfig.")):
                 continue
             path = os.path.join(dirpath, name)
-            rel_dir = os.path.relpath(dirpath, root)
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as fh:
                     for lineno, line in enumerate(fh, 1):
@@ -90,8 +134,11 @@ def scan_kconfig_refs(root):
                             continue
                         ref = m.group(1).strip()
                         if ref.startswith("/"):
-                            continue
-                        target = os.path.normpath(os.path.join(rel_dir, ref))
+                            # absolute inside the tree, unusual but handle it
+                            target = os.path.normpath(ref.lstrip("/"))
+                        else:
+                            # relative to the TREE ROOT, not to rel_dir
+                            target = os.path.normpath(ref)
                         yield path, lineno, ref, target
             except OSError:
                 continue
@@ -104,6 +151,9 @@ def main():
 
     n = repair_broken_symlinks(root)
     log(f"broken symlinks repaired: {n}")
+
+    n2 = force_repair_known_dirs(root)
+    log(f"known dirs force-repaired: {n2}")
 
     for iteration in range(1, 12):
         report["iterations"] = iteration
