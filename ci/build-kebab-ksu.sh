@@ -135,6 +135,9 @@ fi
 FEATURES_MK="oplus_native_features.mk"
 if [ -f "$FEATURES_MK" ]; then
   cp "$FEATURES_MK" "${FEATURES_MK}.orig"
+  # Single source of truth: any feature whose vendor code is not published is
+  # set to "no" here, which satisfies both the ALLOWED_MCROS expansion and the
+  # direct `ifeq ($(OPLUS_FEATURE_X), yes)` checks inside subsystem Makefiles.
   for feat in \
       OPLUS_FEATURE_SCHED_ASSIST \
       OPLUS_FEATURE_INPUT_BOOST_V4 \
@@ -142,13 +145,20 @@ if [ -f "$FEATURES_MK" ]; then
       OPLUS_FEATURE_UXIO_FIRST \
       OPLUS_FEATURE_TASK_CPUSTATS \
       OPLUS_FEATURE_CPU_JANKINFO \
+      OPLUS_FEATURE_IOMONITOR \
+      OPLUS_FEATURE_SPECIALOPT \
+      OPLUS_FEATURE_VIRTUAL_RESERVE_MEMORY \
+      OPLUS_FEATURE_MEMLEAK_DETECT \
+      OPLUS_FEATURE_PROCESS_RECLAIM \
+      OPLUS_FEATURE_PROCESS_RECLAIM_ENHANCE \
+      OPLUS_FEATURE_MULTI_KSWAPD \
+      OPLUS_FEATURE_MULTI_FREEAREA \
       OPLUS_FEATURE_PHOENIX \
       OPLUS_FEATURE_SECURE_GUARD \
       OPLUS_FEATURE_SECURE_EXECGUARD \
       OPLUS_FEATURE_SECURE_ROOTGUARD \
       OPLUS_FEATURE_SECURE_MOUNTGUARD \
       OPLUS_FEATURE_SECURE_KEYINTERFACESGUARD \
-      OPLUS_FEATURE_MULTI_FREEAREA \
       OPLUS_FEATURE_ORMS \
       OPLUS_FEATURE_OITHMB_INTEGRATION \
       OPLUS_FEATURE_PLATFORM \
@@ -158,6 +168,8 @@ if [ -f "$FEATURES_MK" ]; then
       sed -i "s|^${feat}=.*|${feat}:=no|" "$FEATURES_MK"
     fi
   done
+  echo "--- features set to no ---"
+  grep -E "^OPLUS_FEATURE_(SCHED_ASSIST|PROCESS_RECLAIM|MULTI_FREEAREA|SECURE_GUARD)=" "$FEATURES_MK" || true
 fi
 
 # Last line of defence: if the macros still leak through, provide the missing

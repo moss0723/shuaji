@@ -109,14 +109,23 @@ def stub_vendor_linkfiles(root):
                 continue
             rel = os.path.relpath(p, root)
             os.unlink(p)
-            guard = "_OPLUS_SHIM_" + "".join(
-                ch if ch.isalnum() else "_" for ch in rel).upper()
             with open(p, "w", encoding="utf-8") as fh:
-                fh.write("/* shim: replaced dangling vendor link\n"
-                         f" * original target: {target}\n"
-                         " * the vendor tree is not published by OnePlus\n"
-                         " */\n")
-                fh.write(f"#ifndef {guard}\n#define {guard}\n#endif\n")
+                if target.endswith(".c"):
+                    # an empty translation unit still yields a valid .o, which
+                    # satisfies `obj-y += name.o` without any symbols
+                    fh.write("/* shim: replaced dangling vendor link\n"
+                             f" * original target: {target}\n"
+                             " * the vendor tree is not published by OnePlus,\n"
+                             " * so this translation unit is intentionally empty.\n"
+                             " */\n")
+                else:
+                    guard = "_OPLUS_SHIM_" + "".join(
+                        ch if ch.isalnum() else "_" for ch in rel).upper()
+                    fh.write("/* shim: replaced dangling vendor link\n"
+                             f" * original target: {target}\n"
+                             " * the vendor tree is not published by OnePlus\n"
+                             " */\n")
+                    fh.write(f"#ifndef {guard}\n#define {guard}\n#endif\n")
             report["symlinks"].append((rel, target))
             log(f"[linkfile] {rel} -> {target} (replaced with empty header)")
             fixed += 1
