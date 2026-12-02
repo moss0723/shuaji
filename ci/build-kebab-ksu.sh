@@ -191,7 +191,7 @@ SHIM_DIR="include/linux/sched_assist"
 if [ -L "$SHIM_DIR" ]; then rm -f "$SHIM_DIR"; fi
 mkdir_real "$SHIM_DIR"
 
-for hdr in sched_assist_mutex sched_assist_fork sched_assist_common sched_assist_status; do
+for hdr in sched_assist_mutex sched_assist_fork sched_assist_status; do
   f="$SHIM_DIR/${hdr}.h"
   if [ ! -f "$f" ]; then
     guard="$(echo "$hdr" | tr 'a-z' 'A-Z')"
@@ -203,6 +203,126 @@ for hdr in sched_assist_mutex sched_assist_fork sched_assist_common sched_assist
     } > "$f"
   fi
 done
+
+# sched_assist_common.h carries the OPLUS scheduler helpers that fair.c calls
+# under CONFIG_LOCKING_PROTECT / CONFIG_OPLUS_FEATURE_ABNORMAL_FLAG /
+# CONFIG_OPLUS_SCHED. Those configs are enabled on kebab while the vendor
+# implementation is not published, so every helper must exist as an inline
+# no-op or a neutral value. Disabling OPLUS_FEATURE_SCHED_ASSIST only removes
+# the #include; the call sites sit behind the CONFIG_ switches above.
+f="$SHIM_DIR/sched_assist_common.h"
+if [ ! -f "$f" ]; then
+  cat > "$f" <<'COMMONHDR'
+/* shim: vendor header not published by OnePlus
+ *
+ * kernel/sched/fair.c calls these helpers behind CONFIG_LOCKING_PROTECT,
+ * CONFIG_OPLUS_FEATURE_ABNORMAL_FLAG and CONFIG_OPLUS_SCHED -- all enabled in
+ * kona-perf_defconfig -- while the implementation lives in vendor/oplus.
+ * Provide neutral no-ops so scheduling behaves like stock Linux.
+ */
+#ifndef _OPLUS_SCHED_ASSIST_COMMON_H
+#define _OPLUS_SCHED_ASSIST_COMMON_H
+
+#include <linux/types.h>
+#include <linux/compiler.h>
+
+struct task_struct;
+struct cfs_rq;
+struct sched_entity;
+struct rq;
+
+/* "is this a UX/foreground task" -- we report false, i.e. no special casing */
+static __always_inline __maybe_unused bool test_task_ux(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool is_heavy_ux_task(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+/* lock-protection scheduling hooks */
+static __always_inline __maybe_unused void
+enqueue_locking_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+{
+	(void)cfs_rq;
+	(void)se;
+}
+
+static __always_inline __maybe_unused void
+dequeue_locking_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+{
+	(void)cfs_rq;
+	(void)se;
+}
+
+static __always_inline __maybe_unused void
+check_locking_protect_tick(struct task_struct *p)
+{
+	(void)p;
+}
+
+static __always_inline __maybe_unused void
+check_locking_protect_wakeup(struct task_struct *p, struct task_struct *q)
+{
+	(void)p;
+	(void)q;
+}
+
+/* tracing hook with the same arity as the real one in fair.c */
+static __always_inline __maybe_unused void
+trace_sched_cpu_sel(struct task_struct *p, unsigned long task_boost,
+		    int task_skip_min, int boosted, int task_boost_policy,
+		    unsigned long task_util, unsigned long cpu_util,
+		    bool is_ux, bool fits)
+{
+	(void)p; (void)task_boost; (void)task_skip_min; (void)boosted;
+	(void)task_boost_policy; (void)task_util; (void)cpu_util;
+	(void)is_ux; (void)fits;
+}
+
+static __always_inline __maybe_unused bool
+prefer_silver_check_task_util(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_task_util(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_freq(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_cpu_util(void)
+{
+	return false;
+}
+
+/* sysctls referenced by the OPLUS scheduling path. The vendor object that
+ * defines them is not published, so provide weak fallbacks here. Weak symbols
+ * avoid duplicate-definition errors and keep the OPLUS branches inert (0).
+ */
+__attribute__((weak)) int sysctl_prefer_silver;
+__attribute__((weak)) int sysctl_sched_assist_enabled;
+__attribute__((weak)) unsigned int sysctl_boost_task_threshold;
+
+#endif /* _OPLUS_SCHED_ASSIST_COMMON_H */
+COMMONHDR
+  echo "  wrote sched_assist_common.h shim with fair.c helpers"
+fi
 
 # sched_assist_locking.h must provide record_locking_info() because
 # CONFIG_LOCKING_PROTECT=y makes percpu-rwsem.h call it unconditionally.
