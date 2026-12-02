@@ -568,6 +568,12 @@ fi
 # mm/Makefile, so the source must exist regardless of the feature switch.
 create_shim "mm/process_mm_reclaim_weak.c" c
 
+# kernel/Makefile has `obj-y += special_opt/` which kbuild expands even when
+# the enclosing OPLUS_FEATURE_SCHED_ASSIST guard is off, so the directory needs
+# a Makefile or kbuild aborts with "No rule to make target .../Makefile".
+mkdir_real "kernel/special_opt"
+[ -f kernel/special_opt/Makefile ] || printf '# placeholder: vendor feature disabled\n' > kernel/special_opt/Makefile
+
 # Every .c below is a dangling vendor link inside mm/, yet the corresponding
 # config is enabled on kebab so kbuild insists on building the object.
 # An empty translation unit satisfies the rule without exporting symbols.

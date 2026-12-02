@@ -214,14 +214,19 @@ def scan_kconfig_refs(root):
                 continue
 
 
+SUBDIR_RE = re.compile(r'^\s*obj-(?:\$\([^)]*\)|\S+)\s*\+?=\s*(.+)$')
+# `obj-y += dir/` is expanded regardless of any surrounding #ifdef, because
+# kbuild does not evaluate preprocessor conditionals inside Makefiles.
+SUBDIR_PLAIN_RE = re.compile(r'^\s*obj-y\s*\+?=\s*(.+)$')
+
+
 def stub_missing_subdir_makefiles(root):
     """Create empty Makefiles for subdirectories that a parent Makefile builds.
 
-    OnePlus ships rules like `obj-$(CONFIG_X) += rootguard/` while the
-    rootguard directory contains no Makefile, so kbuild aborts with
-    "No rule to make target '.../rootguard/Makefile'".
+    OnePlus ships rules like `obj-$(CONFIG_X) += rootguard/` or `obj-y +=
+    special_opt/` while the directory contains no Makefile, so kbuild aborts
+    with "No rule to make target '.../Makefile'".
     """
-    SUBDIR_RE = re.compile(r'^\s*obj-(?:\$\([^)]*\)|\S+)\s*\+?=\s*(.+)$')
     fixed = 0
     for dirpath, dirnames, filenames in os.walk(root, topdown=True):
         if ".git" in dirnames:
@@ -236,23 +241,52 @@ def stub_missing_subdir_makefiles(root):
             continue
         try:
             with open(mk, "r", encoding="utf-8", errors="replace") as fh:
-                lines = fh.readlines()
+                raw_lines = fh.readlines()
         except OSError:
             continue
+
+        # join backslash-continued lines so a rule split over two lines is seen
+        lines = []
+        buf = ""
+        for ln in raw_lines:
+            s = ln.rstrip("\n")
+            if s.rstrip().endswith("\\"):
+                buf += s.rstrip()[:-1] + " "
+                continue
+            lines.append(buf + s)
+            buf = ""
+        if buf:
+            lines.append(buf)
+
         for line in lines:
             m = SUBDIR_RE.match(line)
             if not m:
                 continue
             for tok in m.group(1).split():
+                # stop at inline comments
+                if tok.startswith("#"):
+                    break
                 if not tok.endswith("/"):
                     continue
-                sub = os.path.join(dirpath, tok.rstrip("/"))
+                raw = tok.rstrip("/")
+                # skip make-function calls, variables and escaping paths
+                if "$" in raw or "(" in raw or ")" in raw or ".." in raw:
+                    continue
+                if not re.match(r'^[A-Za-z0-9_./+-]+$', raw):
+                    continue
+                sub = os.path.join(dirpath, raw)
+                if os.path.isdir(sub) and (
+                        os.path.isfile(os.path.join(sub, "Makefile")) or
+                        os.path.isfile(os.path.join(sub, "Kbuild"))):
+                    continue
+                # `obj-y += dir/` is expanded even inside a false #ifdef, so
+                # kbuild demands dir/Makefile regardless of the guard
+                plain = SUBDIR_PLAIN_RE.match(line) is not None
                 if not os.path.isdir(sub):
-                    continue
-                if os.path.isfile(os.path.join(sub, "Makefile")) or \
-                   os.path.isfile(os.path.join(sub, "Kbuild")):
-                    continue
-                # only stub directories that exist but carry no build file
+                    if not plain:
+                        continue
+                    os.makedirs(sub, exist_ok=True)
+                    log(f"[mkfile] created missing dir {os.path.relpath(sub, root)}")
                 with open(os.path.join(sub, "Makefile"), "w", encoding="utf-8") as fh:
                     fh.write("# placeholder: OnePlus OSS omits this Makefile\n")
                 report["stubs"].append(
