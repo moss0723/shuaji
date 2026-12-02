@@ -291,6 +291,98 @@ locking_init_rq_data(struct rq *rq)
 	(void)rq;
 }
 
+/* ---------------------------------------------------------------------------
+ * kernel/sched/fair.c calls these through THIS header, because
+ * sched_assist_common.h is only included under OPLUS_FEATURE_SCHED_ASSIST
+ * (disabled) while the call sites sit under CONFIG_LOCKING_PROTECT (enabled)
+ * and CONFIG_OPLUS_FEATURE_ABNORMAL_FLAG (enabled). void* parameters keep the
+ * header independent of sched structs not yet declared at include time.
+ */
+static __always_inline __maybe_unused void
+enqueue_locking_entity(void *cfs_rq, void *se)
+{
+	(void)cfs_rq;
+	(void)se;
+}
+
+static __always_inline __maybe_unused void
+dequeue_locking_entity(void *cfs_rq, void *se)
+{
+	(void)cfs_rq;
+	(void)se;
+}
+
+static __always_inline __maybe_unused void
+check_locking_protect_tick(void *p)
+{
+	(void)p;
+}
+
+static __always_inline __maybe_unused void
+check_locking_protect_wakeup(void *p, void *q)
+{
+	(void)p;
+	(void)q;
+}
+
+static __always_inline __maybe_unused void *
+pick_locking_thread(void *rq)
+{
+	(void)rq;
+	return NULL;
+}
+
+static __always_inline __maybe_unused bool
+test_task_ux(void *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+is_heavy_ux_task(void *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+prefer_silver_check_task_util(void *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_task_util(void *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_freq(void *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_cpu_util(void)
+{
+	return false;
+}
+
+static __always_inline __maybe_unused void
+trace_sched_cpu_sel(void *p, unsigned long task_boost,
+		    int task_skip_min, int boosted, int task_boost_policy,
+		    unsigned long task_util, unsigned long cpu_util,
+		    bool is_ux, bool fits)
+{
+	(void)p; (void)task_boost; (void)task_skip_min; (void)boosted;
+	(void)task_boost_policy; (void)task_util; (void)cpu_util;
+	(void)is_ux; (void)fits;
+}
 #endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
 LOCKHDR
   echo "  wrote locking shim (record_locking_info, update_locking_time)"
@@ -436,6 +528,10 @@ create_shim "mm/process_mm_reclaim_weak.c" c
 create_shim "mm/reserve_area.c" c
 create_shim "mm/process_mm_reclaim.c" c
 create_shim "mm/multi_freearea.c" c
+
+# fair.c includes a private driver header by relative path when
+# CONFIG_OPLUS_FEATURE_ABNORMAL_FLAG is set (it is on kebab).
+create_shim "drivers/soc/oplus/oplus_overload/task_overload.h" hdr
 
 # ---------------------------------------------------------------------------
 # kernel/irq/cpuhotplug.c includes <soc/oplus/system/oplus_project.h>
