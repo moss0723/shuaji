@@ -60,32 +60,18 @@ echo "::group::integrate KernelSU-Next"
 cd "$KERNEL_DIR"
 
 # ---------------------------------------------------------------------------
-# OnePlus OSS tree is incomplete. kernel/sched_assist and kernel/tuning are
-# shipped as dangling symlinks pointing at ../../../vendor/oplus/... which does
-# not exist in the public source drop. init/Kconfig then does an unconditional
-#   source "kernel/sched_assist/Kconfig"
-# and kconfig aborts with "can't open file".
-# Replace each dangling symlink with a real directory containing a stub Kconfig.
-for d in kernel/sched_assist kernel/tuning; do
-  if [ -L "$d" ]; then
-    echo "removing dangling symlink $d -> $(readlink "$d")"
-    rm -f "$d"
-  elif [ -f "$d" ]; then
-    echo "replacing stray file $d"
-    rm -f "$d"
-  fi
-  mkdir -p "$d"
-  if [ ! -f "$d/Kconfig" ]; then
-    echo "stubbing $d/Kconfig"
-    printf '# placeholder: OnePlus OSS omits the vendor Kconfig for this feature\n' > "$d/Kconfig"
-  fi
-  if [ ! -f "$d/Makefile" ]; then
-    printf '# placeholder\n' > "$d/Makefile"
-  fi
-done
-echo "--- stub check ---"
-file kernel/sched_assist kernel/tuning 2>/dev/null || true
-ls -l kernel/sched_assist/Kconfig kernel/tuning/Kconfig
+# The public OnePlus kernel drop is not self-contained: dozens of paths are
+# dangling symlinks into the unpublished vendor/oplus tree, and init/Kconfig,
+# block/Kconfig, ... unconditionally `source` them. kconfig then aborts with
+#   <file>:<line>: can't open file "<path>/Kconfig"
+# Run the sanitizer to repair every broken link and stub every missing Kconfig
+# instead of patching them one error at a time.
+echo "--- sanitizing OPlus kernel tree ---"
+python3 "$ROOT/ci/sanitize_oplus_tree.py" "$KERNEL_DIR" || {
+  echo "::error::kernel tree sanitizer failed"
+  exit 1
+}
+echo "--- sanitizer done ---"
 
 if [ ! -d KernelSU-Next/.git ]; then
   git clone --depth=1 --single-branch --branch "$KSU_REF" "$KSU_REPO" KernelSU-Next
