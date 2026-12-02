@@ -130,17 +130,24 @@ fi
 # Last line of defence: if the macros still leak through, provide the missing
 # headers as empty shims so the build can at least proceed. They are only
 # reached when OPLUS_FEATURE_SCHED_ASSIST is defined, which we are avoiding.
-mkdir -p include/linux/sched_assist
+SHIM_DIR="include/linux/sched_assist"
+if [ -L "$SHIM_DIR" ]; then rm -f "$SHIM_DIR"; fi
+mkdir -p "$SHIM_DIR"
 for hdr in sched_assist_mutex sched_assist_fork sched_assist_common \
            sched_assist_locking sched_assist_status; do
-  f="include/linux/sched_assist/${hdr}.h"
+  f="$SHIM_DIR/${hdr}.h"
   if [ ! -f "$f" ]; then
-    printf '/* shim: vendor header not published by OnePlus */\n#ifndef _OPLUS_%s_H\n#define _OPLUS_%s_H\n#endif\n' \
-      "$(echo "$hdr" | tr 'a-z' 'A-Z')" "$(echo "$hdr" | tr 'a-z' 'A-Z')" > "$f"
+    guard="$(echo "$hdr" | tr 'a-z' 'A-Z')"
+    {
+      echo "/* shim: vendor header not published by OnePlus */"
+      echo "#ifndef _OPLUS_${guard}_H"
+      echo "#define _OPLUS_${guard}_H"
+      echo "#endif"
+    } > "$f"
   fi
 done
 echo "--- sched_assist shims in place ---"
-ls include/linux/sched_assist/
+ls "$SHIM_DIR" 2>/dev/null || true
 
 # Belt and braces: override the same variables from the command line so they
 # stay "no" even if the mk file is regenerated.
