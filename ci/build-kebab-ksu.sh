@@ -242,15 +242,25 @@ update_locking_time(unsigned long stamp, bool is_lock)
 	(void)is_lock;
 }
 
-/* kernel/sched/core.c calls these under CONFIG_LOCKING_PROTECT as well. */
+/* kernel/sched/core.c calls these under CONFIG_LOCKING_PROTECT as well.
+ * Signatures must match the call sites exactly:
+ *   locking_state_systrace_c(cpu_of(rq), next);   // int, struct task_struct *
+ *   locking_init_rq_data(rq);                     // struct rq *
+ * This header is included before kernel/sched/sched.h defines struct rq, so
+ * take it as an incomplete type pointer -- enough for a no-op body.
+ */
+struct rq;
+struct task_struct;
+
 static __always_inline __maybe_unused void
-locking_state_systrace_c(unsigned int val)
+locking_state_systrace_c(int cpu, struct task_struct *next)
 {
-	(void)val;
+	(void)cpu;
+	(void)next;
 }
 
 static __always_inline __maybe_unused void
-locking_init_rq_data(void *rq)
+locking_init_rq_data(struct rq *rq)
 {
 	(void)rq;
 }
