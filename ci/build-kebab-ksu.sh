@@ -60,12 +60,52 @@ echo "::group::integrate KernelSU-Next"
 cd "$KERNEL_DIR"
 
 # ---------------------------------------------------------------------------
-# The public OnePlus kernel drop is not self-contained: dozens of paths are
-# dangling symlinks into the unpublished vendor/oplus tree, and init/Kconfig,
-# block/Kconfig, ... unconditionally `source` them. kconfig then aborts with
-#   <file>:<line>: can't open file "<path>/Kconfig"
-# Run the sanitizer to repair every broken link and stub every missing Kconfig
-# instead of patching them one error at a time.
+# The public OnePlus drop references vendor/oplus/... sources that were never
+# published. kernel/sched_assist, kernel/tuning and block/uxio_first are
+# dangling symlinks into that missing tree, and core headers rely on it:
+#     #ifdef OPLUS_FEATURE_SCHED_ASSIST
+#     #include <linux/sched_assist/sched_assist_mutex.h>
+#     #endif
+# include/linux/sched_assist/*.h exist nowhere in the tree, so those features
+# must be switched OFF. Every use is wrapped in #ifdef, so disabling the macro
+# makes the build follow the stock Linux path.
+#
+# oplus_native_features.mk is -include'd by OplusKernelEnvConfig.mk and sets
+# every OPLUS_FEATURE_* variable to yes; there it becomes -DOPLUS_FEATURE_*.
+# We flip the unpublished ones to "no" so the macros are never defined.
+echo "--- disabling unpublished OPLUS features ---"
+FEATURES_MK="oplus_native_features.mk"
+if [ -f "$FEATURES_MK" ]; then
+  cp "$FEATURES_MK" "${FEATURES_MK}.orig"
+  for feat in \
+      OPLUS_FEATURE_SCHED_ASSIST \
+      OPLUS_FEATURE_INPUT_BOOST_V4 \
+      OPLUS_FEATURE_HEALTHINFO \
+      OPLUS_FEATURE_UXIO_FIRST \
+      OPLUS_FEATURE_TASK_CPUSTATS \
+      OPLUS_FEATURE_CPU_JANKINFO
+  do
+    if grep -qE "^${feat}=" "$FEATURES_MK"; then
+      sed -i "s|^${feat}=.*|${feat}:=no|" "$FEATURES_MK"
+      echo "  disabled $feat"
+    fi
+  done
+  sed -i -E 's/\bOPLUS_FEATURE_(SCHED_ASSIST|INPUT_BOOST_V4|HEALTHINFO|UXIO_FIRST|TASK_CPUSTATS|CPU_JANKINFO)\b//g' "$FEATURES_MK"
+else
+  echo "::warning::$FEATURES_MK not present, continuing"
+fi
+
+# Replace the dangling symlinks with empty real dirs: init/Kconfig and
+# block/Kconfig still `source` them even with the features off.
+for d in kernel/sched_assist kernel/tuning block/uxio_first; do
+  if [ -L "$d" ] || [ -f "$d" ]; then rm -f "$d"; fi
+  mkdir -p "$d"
+  [ -f "$d/Kconfig" ]  || printf '# placeholder: feature disabled\n' > "$d/Kconfig"
+  [ -f "$d/Makefile" ] || printf '# placeholder\n' > "$d/Makefile"
+done
+
+# Repair any remaining dangling vendor links and stub whatever Kconfig files
+# the tree still references but does not ship.
 echo "--- sanitizing OPlus kernel tree ---"
 python3 "$ROOT/ci/sanitize_oplus_tree.py" "$KERNEL_DIR" || {
   echo "::error::kernel tree sanitizer failed"
