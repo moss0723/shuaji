@@ -242,6 +242,19 @@ update_locking_time(unsigned long stamp, bool is_lock)
 	(void)is_lock;
 }
 
+/* kernel/sched/core.c calls these under CONFIG_LOCKING_PROTECT as well. */
+static __always_inline __maybe_unused void
+locking_state_systrace_c(unsigned int val)
+{
+	(void)val;
+}
+
+static __always_inline __maybe_unused void
+locking_init_rq_data(void *rq)
+{
+	(void)rq;
+}
+
 #endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
 LOCKHDR
   echo "  wrote locking shim (record_locking_info, update_locking_time)"
@@ -380,6 +393,13 @@ fi
 # mm/process_mm_reclaim_weak.o is built in BOTH branches of an if/else in
 # mm/Makefile, so the source must exist regardless of the feature switch.
 create_shim "mm/process_mm_reclaim_weak.c" c
+
+# Every .c below is a dangling vendor link inside mm/, yet the corresponding
+# config is enabled on kebab so kbuild insists on building the object.
+# An empty translation unit satisfies the rule without exporting symbols.
+create_shim "mm/reserve_area.c" c
+create_shim "mm/process_mm_reclaim.c" c
+create_shim "mm/multi_freearea.c" c
 
 # ---------------------------------------------------------------------------
 # kernel/irq/cpuhotplug.c includes <soc/oplus/system/oplus_project.h>
