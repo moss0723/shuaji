@@ -15,7 +15,12 @@ import os
 import re
 import sys
 
-SRC_RE = re.compile(r'^\s*source\s+"([^"]+)"', re.IGNORECASE)
+# kconfig accepts `source`, `osource` and `rsource`, quoted or unquoted.
+#   source  / osource : path is relative to the tree root
+#   rsource           : path is relative to the including file's directory
+# OnePlus uses the unquoted form in several files, e.g.
+#   fs/proc/Kconfig:115: source fs/proc/healthinfo/Kconfig
+SRC_RE = re.compile(r'^\s*(o|r)?source\s+"?([^"\s]+)"?\s*$', re.IGNORECASE)
 STUB = "# placeholder: OnePlus OSS omits this Kconfig from the public drop\n"
 MAKEFILE_STUB = "# placeholder\n"
 
@@ -132,12 +137,16 @@ def scan_kconfig_refs(root):
                         m = SRC_RE.match(line)
                         if not m:
                             continue
-                        ref = m.group(1).strip()
+                        kind = (m.group(1) or "").lower()
+                        ref = m.group(2).strip()
                         if ref.startswith("/"):
-                            # absolute inside the tree, unusual but handle it
                             target = os.path.normpath(ref.lstrip("/"))
+                        elif kind == "r":
+                            # rsource: relative to the including file's directory
+                            target = os.path.normpath(
+                                os.path.join(os.path.relpath(dirpath, root), ref))
                         else:
-                            # relative to the TREE ROOT, not to rel_dir
+                            # source / osource: relative to the TREE ROOT
                             target = os.path.normpath(ref)
                         yield path, lineno, ref, target
             except OSError:
