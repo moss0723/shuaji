@@ -77,6 +77,9 @@ echo "--- disabling unpublished OPLUS features ---"
 FEATURES_MK="oplus_native_features.mk"
 if [ -f "$FEATURES_MK" ]; then
   cp "$FEATURES_MK" "${FEATURES_MK}.orig"
+  # Only rewrite well-formed `NAME=value` lines. Do NOT touch the aggregate
+  # OPLUS_NATIVE_FEATURE_SET list: deleting names from it once produced an
+  # empty variable and make aborted with "empty variable name".
   for feat in \
       OPLUS_FEATURE_SCHED_ASSIST \
       OPLUS_FEATURE_INPUT_BOOST_V4 \
@@ -90,10 +93,23 @@ if [ -f "$FEATURES_MK" ]; then
       echo "  disabled $feat"
     fi
   done
-  sed -i -E 's/\bOPLUS_FEATURE_(SCHED_ASSIST|INPUT_BOOST_V4|HEALTHINFO|UXIO_FIRST|TASK_CPUSTATS|CPU_JANKINFO)\b//g' "$FEATURES_MK"
+  echo "--- verify no syntax damage ---"
+  grep -nE '^[A-Z_0-9]+:?=' "$FEATURES_MK" | grep -E ':?=\s*$' && {
+    echo "::error::empty variable left in $FEATURES_MK"; exit 1; } || echo "  ok"
 else
   echo "::warning::$FEATURES_MK not present, continuing"
 fi
+
+# Belt and braces: override the same variables from the command line so they
+# stay "no" even if the mk file is regenerated.
+KSU_FEATURE_OVERRIDES=(
+  OPLUS_FEATURE_SCHED_ASSIST=no
+  OPLUS_FEATURE_INPUT_BOOST_V4=no
+  OPLUS_FEATURE_HEALTHINFO=no
+  OPLUS_FEATURE_UXIO_FIRST=no
+  OPLUS_FEATURE_TASK_CPUSTATS=no
+  OPLUS_FEATURE_CPU_JANKINFO=no
+)
 
 # Replace the dangling symlinks with empty real dirs: init/Kconfig and
 # block/Kconfig still `source` them even with the features off.
@@ -172,7 +188,8 @@ MAKE_COMMON=(O="$OUT_DIR"
   CC=clang
   CLANG_TRIPLE=aarch64-linux-gnu-
   CROSS_COMPILE=aarch64-linux-gnu-
-  CROSS_COMPILE_ARM32=arm-linux-gnueabi-)
+  CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+  "${KSU_FEATURE_OVERRIDES[@]}")
 
 make "${MAKE_COMMON[@]}" "$DEFCONFIG"
 
