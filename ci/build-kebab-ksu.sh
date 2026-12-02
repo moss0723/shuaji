@@ -55,6 +55,13 @@ echo "HEAD: $(git rev-parse HEAD)"
 echo "ver : $(grep -m1 '^VERSION' Makefile) $(grep -m1 '^PATCHLEVEL' Makefile) $(grep -m1 '^SUBLEVEL' Makefile)"
 echo "::endgroup::"
 
+# helper: make a real directory even when the path is a dangling symlink
+mkdir_real() {
+  _d="$1"
+  if [ -L "$_d" ]; then rm -f "$_d"; fi
+  if [ -f "$_d" ]; then rm -f "$_d"; fi
+  mkdir -p "$_d"
+}
 # ---------------------------------------------------------------- KernelSU
 echo "::group::integrate KernelSU-Next"
 cd "$KERNEL_DIR"
@@ -162,7 +169,7 @@ fi
 # needs a real (no-op) definition, not just an empty guard.
 SHIM_DIR="include/linux/sched_assist"
 if [ -L "$SHIM_DIR" ]; then rm -f "$SHIM_DIR"; fi
-mkdir -p "$SHIM_DIR"
+mkdir_real "$SHIM_DIR"
 
 for hdr in sched_assist_mutex sched_assist_fork sched_assist_common sched_assist_status; do
   f="$SHIM_DIR/${hdr}.h"
@@ -231,7 +238,7 @@ if [ -f fs/Makefile ]; then
   grep -n 'sdcardfs' fs/Makefile || true
 fi
 if [ -L fs/osdcardfs ] || [ -f fs/osdcardfs ]; then rm -f fs/osdcardfs; fi
-mkdir -p fs/osdcardfs
+mkdir_real fs/osdcardfs
 [ -f fs/osdcardfs/Makefile ] || printf '# placeholder: real implementation lives in fs/sdcardfs\n' > fs/osdcardfs/Makefile
 
 echo "--- sched_assist shims in place ---"
@@ -243,7 +250,7 @@ ls -l "$SHIM_DIR" 2>/dev/null || true
 # That header ships only in the private vendor tree. Provide a shim that makes
 # the logic take the "normal user build" branch.
 PROJ_HDR_DIR="include/soc/oplus/system"
-mkdir -p "$PROJ_HDR_DIR"
+mkdir_real "$PROJ_HDR_DIR"
 if [ ! -f "$PROJ_HDR_DIR/oplus_project.h" ]; then
   cat > "$PROJ_HDR_DIR/oplus_project.h" <<'PROJHDR'
 /* shim: vendor header not published by OnePlus
@@ -301,7 +308,7 @@ KSU_FEATURE_OVERRIDES=(
 # block/Kconfig still `source` them even with the features off.
 for d in kernel/sched_assist kernel/tuning block/uxio_first; do
   if [ -L "$d" ] || [ -f "$d" ]; then rm -f "$d"; fi
-  mkdir -p "$d"
+  mkdir_real "$d"
   [ -f "$d/Kconfig" ]  || printf '# placeholder: feature disabled\n' > "$d/Kconfig"
   [ -f "$d/Makefile" ] || printf '# placeholder\n' > "$d/Makefile"
 done
