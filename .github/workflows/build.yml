@@ -34,6 +34,27 @@ jobs:
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
           aarch64-linux-gnu-gcc --version | head -1
 
+      - name: Fetch clang 10.0.7 toolchain
+        run: |
+          # clang-r353983c == clang 10.0.7, the exact version OnePlus used to
+          # build the shipped 4.19.157-perf kernel. Matching it keeps vermagic
+          # and modversions CRCs aligned with the vendor modules.
+          mkdir -p "$GITHUB_WORKSPACE/toolchain"
+          URLS=(
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-10.0.0_r47/clang-r353983c.tar.gz"
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android10-release/clang-r353983c.tar.gz"
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android10-mainline-release/clang-r353983c.tar.gz"
+          )
+          ok=0
+          for u in "${URLS[@]}"; do
+            echo "trying $u"
+            if curl -fsSL --retry 2 --connect-timeout 30 --max-time 600 -o /tmp/clang.tar.gz "$u"; then
+              if tar -xzf /tmp/clang.tar.gz -C "$GITHUB_WORKSPACE/toolchain"; then ok=1; break; fi
+            fi
+          done
+          [ "$ok" = "1" ] || { echo "::error::clang download failed"; exit 1; }
+          "$GITHUB_WORKSPACE/toolchain/bin/clang" --version | head -2
+
       - name: Build kernel with KernelSU-Next
         env:
           KSU_REF: ${{ github.event.inputs.ksu_ref || 'legacy' }}

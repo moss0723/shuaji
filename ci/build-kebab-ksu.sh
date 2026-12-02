@@ -26,14 +26,16 @@ export PATH="$TC_DIR/bin:$PATH"
 
 # ---------------------------------------------------------------- toolchain
 echo "::group::toolchain"
-if [ ! -x "$TC_DIR/bin/clang" ]; then
+if [ -x "$TC_DIR/bin/clang" ]; then
+  echo "using pre-fetched toolchain at $TC_DIR"
+else
   mkdir -p "$TC_DIR"
   ok=0
   for url in \
-    "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r353983c.tar.gz" \
-    "https://github.com/GrapheneOS/clang/releases/download/r353983c/clang-r353983c.tar.gz" ; do
+    "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-10.0.0_r47/clang-r353983c.tar.gz" \
+    "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android10-release/clang-r353983c.tar.gz" ; do
     echo "trying $url"
-    if curl -fsSL --retry 3 --connect-timeout 20 -o /tmp/clang.tar.gz "$url"; then
+    if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o /tmp/clang.tar.gz "$url"; then
       if tar -xzf /tmp/clang.tar.gz -C "$TC_DIR" 2>/dev/null; then ok=1; break; fi
     fi
   done
