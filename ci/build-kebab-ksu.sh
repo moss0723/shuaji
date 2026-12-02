@@ -318,18 +318,20 @@ check_locking_protect_tick(void *p)
 	(void)p;
 }
 
-static __always_inline __maybe_unused void
+static __always_inline __maybe_unused bool
 check_locking_protect_wakeup(void *p, void *q)
 {
 	(void)p;
 	(void)q;
+	return false;
 }
 
-static __always_inline __maybe_unused void *
-pick_locking_thread(void *rq)
+static __always_inline __maybe_unused void
+pick_locking_thread(void *rq, void **p, void **se)
 {
 	(void)rq;
-	return NULL;
+	(void)p;
+	(void)se;
 }
 
 static __always_inline __maybe_unused bool
@@ -377,11 +379,11 @@ static __always_inline __maybe_unused void
 trace_sched_cpu_sel(void *p, unsigned long task_boost,
 		    int task_skip_min, int boosted, int task_boost_policy,
 		    unsigned long task_util, unsigned long cpu_util,
-		    bool is_ux, bool fits)
+		    bool is_ux, bool fits, int prefer_silver, int start_cpu)
 {
 	(void)p; (void)task_boost; (void)task_skip_min; (void)boosted;
 	(void)task_boost_policy; (void)task_util; (void)cpu_util;
-	(void)is_ux; (void)fits;
+	(void)is_ux; (void)fits; (void)prefer_silver; (void)start_cpu;
 }
 /* constants referenced by the OPLUS abnormal-task heuristics in fair.c */
 #ifndef ABNORMAL_THRESHOLD
@@ -408,6 +410,16 @@ static __always_inline __maybe_unused bool
 prefer_silver_check_cpu_util(int cpu)
 {
 	(void)cpu;
+	return false;
+}
+__attribute__((weak)) int sysctl_abnormal_enable;
+
+static __always_inline __maybe_unused bool
+check_skip_task_goplus(void *p, int prev_cpu, int new_cpu)
+{
+	(void)p;
+	(void)prev_cpu;
+	(void)new_cpu;
 	return false;
 }
 #endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
