@@ -63,12 +63,64 @@ def repair_broken_symlinks(root):
 # Paths that are known to be dangling vendor links in the public OnePlus drop.
 # Handled explicitly because os.walk lists a broken dir symlink under dirnames
 # only when it survives into the listing; belt-and-braces for the ones that
-# actually break kconfig.
+# actually break the build.
 FORCE_DIRS = [
     "kernel/sched_assist",
     "kernel/tuning",
     "block/uxio_first",
 ]
+
+# Some vendor symlinks point at FILES, not directories, and git materialised
+# them as tiny text files containing just the target path, e.g.
+#   arch/arm64/mm/arch_mmap.h  ->  "../../../../../vendor/oplus/.../arch_mmap.h"
+# A file whose entire content is a bare relative path is such a link.
+PATHLIKE_MAX = 200
+
+
+def looks_like_vendor_linkfile(path):
+    try:
+        if os.path.getsize(path) > PATHLIKE_MAX:
+            return None
+        with open(path, "r", encoding="utf-8", errors="strict") as fh:
+            body = fh.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not body or "\n" in body or " " in body:
+        return None
+    if "vendor/" not in body and "oplus" not in body:
+        return None
+    if not (body.endswith(".h") or body.endswith("/") or body.endswith(".c")):
+        return None
+    return body
+
+
+def stub_vendor_linkfiles(root):
+    """Replace vendor link-files with an empty guarded header."""
+    fixed = 0
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            if os.path.islink(p):
+                continue
+            target = looks_like_vendor_linkfile(p)
+            if target is None:
+                continue
+            rel = os.path.relpath(p, root)
+            os.unlink(p)
+            guard = "_OPLUS_SHIM_" + "".join(
+                ch if ch.isalnum() else "_" for ch in rel).upper()
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("/* shim: replaced dangling vendor link\n"
+                         f" * original target: {target}\n"
+                         " * the vendor tree is not published by OnePlus\n"
+                         " */\n")
+                fh.write(f"#ifndef {guard}\n#define {guard}\n#endif\n")
+            report["symlinks"].append((rel, target))
+            log(f"[linkfile] {rel} -> {target} (replaced with empty header)")
+            fixed += 1
+    return fixed
 
 
 def force_repair_known_dirs(root):
@@ -160,6 +212,9 @@ def main():
 
     n = repair_broken_symlinks(root)
     log(f"broken symlinks repaired: {n}")
+
+    n3 = stub_vendor_linkfiles(root)
+    log(f"vendor link-files stubbed: {n3}")
 
     n2 = force_repair_known_dirs(root)
     log(f"known dirs force-repaired: {n2}")

@@ -92,7 +92,11 @@ if [ -f "$ENVCFG" ]; then
       OPLUS_FEATURE_TASK_CPUSTATS \
       OPLUS_FEATURE_CPU_JANKINFO \
       OPLUS_FEATURE_IOMONITOR \
-      OPLUS_FEATURE_SPECIALOPT
+      OPLUS_FEATURE_SPECIALOPT \
+      OPLUS_FEATURE_VIRTUAL_RESERVE_MEMORY \
+      OPLUS_FEATURE_MEMLEAK_DETECT \
+      OPLUS_FEATURE_PROCESS_RECLAIM \
+      OPLUS_FEATURE_MULTI_KSWAPD
   do
     before=$(grep -c "$feat" "$ENVCFG" 2>/dev/null || echo 0)
     # delete whole lines whose only content is the feature name plus optional
