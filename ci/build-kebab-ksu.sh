@@ -214,6 +214,18 @@ f="$SHIM_DIR/sched_assist_common.h"
 if [ ! -f "$f" ]; then
   cat > "$f" <<'COMMONHDR'
 /* shim: vendor header not published by OnePlus
+ * All helper definitions live in sched_assist_locking.h because that header is
+ * included under CONFIG_LOCKING_PROTECT, which kona-perf_defconfig enables.
+ */
+#ifndef _OPLUS_SCHED_ASSIST_COMMON_H
+#define _OPLUS_SCHED_ASSIST_COMMON_H
+
+#include <linux/sched_assist/sched_assist_locking.h>
+
+#endif /* _OPLUS_SCHED_ASSIST_COMMON_H */
+COMMONHDR
+fi
+/* shim: vendor header not published by OnePlus
  *
  * kernel/sched/fair.c calls these helpers behind CONFIG_LOCKING_PROTECT,
  * CONFIG_OPLUS_FEATURE_ABNORMAL_FLAG and CONFIG_OPLUS_SCHED -- all enabled in
@@ -319,7 +331,100 @@ __attribute__((weak)) int sysctl_prefer_silver;
 __attribute__((weak)) int sysctl_sched_assist_enabled;
 __attribute__((weak)) unsigned int sysctl_boost_task_threshold;
 
-#endif /* _OPLUS_SCHED_ASSIST_COMMON_H */
+/* ---------------------------------------------------------------------------
+ * kernel/sched/fair.c reaches these helpers through this header, because the
+ * sched_assist_common.h include sits behind OPLUS_FEATURE_SCHED_ASSIST (which
+ * we disable) while the call sites sit behind CONFIG_LOCKING_PROTECT (enabled)
+ * and CONFIG_OPLUS_FEATURE_ABNORMAL_FLAG (enabled). Defining them here makes
+ * the symbols visible on the path that kbuild actually compiles.
+ */
+static __always_inline __maybe_unused void
+enqueue_locking_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+{
+	(void)cfs_rq;
+	(void)se;
+}
+
+static __always_inline __maybe_unused void
+dequeue_locking_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+{
+	(void)cfs_rq;
+	(void)se;
+}
+
+static __always_inline __maybe_unused void
+check_locking_protect_tick(struct task_struct *p)
+{
+	(void)p;
+}
+
+static __always_inline __maybe_unused void
+check_locking_protect_wakeup(struct task_struct *p, struct task_struct *q)
+{
+	(void)p;
+	(void)q;
+}
+
+static __always_inline __maybe_unused struct task_struct *
+pick_locking_thread(struct rq *rq)
+{
+	(void)rq;
+	return NULL;
+}
+
+static __always_inline __maybe_unused bool
+test_task_ux(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+is_heavy_ux_task(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+prefer_silver_check_task_util(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_task_util(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_freq(struct task_struct *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused bool
+check_abnormal_cpu_util(void)
+{
+	return false;
+}
+
+static __always_inline __maybe_unused void
+trace_sched_cpu_sel(struct task_struct *p, unsigned long task_boost,
+		    int task_skip_min, int boosted, int task_boost_policy,
+		    unsigned long task_util, unsigned long cpu_util,
+		    bool is_ux, bool fits)
+{
+	(void)p; (void)task_boost; (void)task_skip_min; (void)boosted;
+	(void)task_boost_policy; (void)task_util; (void)cpu_util;
+	(void)is_ux; (void)fits;
+}
+
+#endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
 COMMONHDR
   echo "  wrote sched_assist_common.h shim with fair.c helpers"
 fi
@@ -346,7 +451,11 @@ if [ ! -f "$f" ]; then
 #include <linux/jiffies.h>
 #include <linux/compiler.h>
 
+/* forward declarations: this header is pulled in very early by fair.c */
 struct task_struct;
+struct cfs_rq;
+struct sched_entity;
+struct rq;
 
 static __always_inline __maybe_unused void
 record_locking_info(struct task_struct *tsk, unsigned long stamp)
