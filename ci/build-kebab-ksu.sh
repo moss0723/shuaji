@@ -128,13 +128,17 @@ if [ -f "$FEATURES_MK" ]; then
 fi
 
 # Last line of defence: if the macros still leak through, provide the missing
-# headers as empty shims so the build can at least proceed. They are only
-# reached when OPLUS_FEATURE_SCHED_ASSIST is defined, which we are avoiding.
+# headers as shims so the build can proceed. They are only reached when
+# OPLUS_FEATURE_SCHED_ASSIST is defined, which we are avoiding -- BUT
+# include/linux/percpu-rwsem.h calls record_locking_info() under a *different*
+# guard, CONFIG_LOCKING_PROTECT (which IS enabled in kona-perf_defconfig), and
+# that prototype lives in the unpublished sched_assist_locking.h. So the shim
+# needs a real (no-op) definition, not just an empty guard.
 SHIM_DIR="include/linux/sched_assist"
 if [ -L "$SHIM_DIR" ]; then rm -f "$SHIM_DIR"; fi
 mkdir -p "$SHIM_DIR"
-for hdr in sched_assist_mutex sched_assist_fork sched_assist_common \
-           sched_assist_locking sched_assist_status; do
+
+for hdr in sched_assist_mutex sched_assist_fork sched_assist_common sched_assist_status; do
   f="$SHIM_DIR/${hdr}.h"
   if [ ! -f "$f" ]; then
     guard="$(echo "$hdr" | tr 'a-z' 'A-Z')"
@@ -146,8 +150,42 @@ for hdr in sched_assist_mutex sched_assist_fork sched_assist_common \
     } > "$f"
   fi
 done
+
+# sched_assist_locking.h must provide record_locking_info() because
+# CONFIG_LOCKING_PROTECT=y makes percpu-rwsem.h call it unconditionally.
+f="$SHIM_DIR/sched_assist_locking.h"
+if [ ! -f "$f" ]; then
+  cat > "$f" <<'LOCKHDR'
+/* shim: vendor header not published by OnePlus
+ *
+ * include/linux/percpu-rwsem.h calls record_locking_info() guarded by
+ * CONFIG_LOCKING_PROTECT (enabled in kona-perf_defconfig). The real
+ * implementation lives in vendor/oplus/... which OnePlus never published.
+ * Provide a no-op inline so the kernel still builds and behaves normally;
+ * this only drops OPLUS lock-contention telemetry, not correctness.
+ */
+#ifndef _OPLUS_SCHED_ASSIST_LOCKING_H
+#define _OPLUS_SCHED_ASSIST_LOCKING_H
+
+#include <linux/types.h>
+#include <linux/jiffies.h>
+#include <linux/compiler.h>
+
+struct task_struct;
+
+static __always_inline __maybe_unused void
+record_locking_info(struct task_struct *tsk, unsigned long stamp)
+{
+	(void)tsk;
+	(void)stamp;
+}
+
+#endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
+LOCKHDR
+  echo "  wrote record_locking_info shim"
+fi
 echo "--- sched_assist shims in place ---"
-ls "$SHIM_DIR" 2>/dev/null || true
+ls -l "$SHIM_DIR" 2>/dev/null || true
 
 # Belt and braces: override the same variables from the command line so they
 # stay "no" even if the mk file is regenerated.
