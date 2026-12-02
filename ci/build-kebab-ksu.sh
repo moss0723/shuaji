@@ -60,23 +60,32 @@ echo "::group::integrate KernelSU-Next"
 cd "$KERNEL_DIR"
 
 # ---------------------------------------------------------------------------
-# OnePlus OSS tree is incomplete: init/Kconfig does an unconditional
-# `source "kernel/sched_assist/Kconfig"` (and kernel/tuning/Kconfig) while the
-# directories are absent or ship without a Kconfig file. kconfig then aborts:
-#   init/Kconfig:772: can't open file "kernel/sched_assist/Kconfig"
-# Create the directories and stub Kconfigs unconditionally.
+# OnePlus OSS tree is incomplete. kernel/sched_assist and kernel/tuning are
+# shipped as dangling symlinks pointing at ../../../vendor/oplus/... which does
+# not exist in the public source drop. init/Kconfig then does an unconditional
+#   source "kernel/sched_assist/Kconfig"
+# and kconfig aborts with "can't open file".
+# Replace each dangling symlink with a real directory containing a stub Kconfig.
 for d in kernel/sched_assist kernel/tuning; do
+  if [ -L "$d" ]; then
+    echo "removing dangling symlink $d -> $(readlink "$d")"
+    rm -f "$d"
+  elif [ -f "$d" ]; then
+    echo "replacing stray file $d"
+    rm -f "$d"
+  fi
   mkdir -p "$d"
   if [ ! -f "$d/Kconfig" ]; then
     echo "stubbing $d/Kconfig"
-    printf '# placeholder: OnePlus OSS omits this Kconfig\n' > "$d/Kconfig"
+    printf '# placeholder: OnePlus OSS omits the vendor Kconfig for this feature\n' > "$d/Kconfig"
   fi
   if [ ! -f "$d/Makefile" ]; then
     printf '# placeholder\n' > "$d/Makefile"
   fi
 done
 echo "--- stub check ---"
-ls -l kernel/sched_assist/ kernel/tuning/ 2>&1 | head -10
+file kernel/sched_assist kernel/tuning 2>/dev/null || true
+ls -l kernel/sched_assist/Kconfig kernel/tuning/Kconfig
 
 if [ ! -d KernelSU-Next/.git ]; then
   git clone --depth=1 --single-branch --branch "$KSU_REF" "$KSU_REPO" KernelSU-Next
