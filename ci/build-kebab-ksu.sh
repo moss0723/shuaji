@@ -102,7 +102,12 @@ if [ -f "$ENVCFG" ]; then
       OPLUS_FEATURE_SECURE_EXECGUARD \
       OPLUS_FEATURE_SECURE_ROOTGUARD \
       OPLUS_FEATURE_SECURE_MOUNTGUARD \
-      OPLUS_FEATURE_SECURE_KEYINTERFACESGUARD
+      OPLUS_FEATURE_SECURE_KEYINTERFACESGUARD \
+      OPLUS_FEATURE_MULTI_FREEAREA \
+      OPLUS_FEATURE_ORMS \
+      OPLUS_FEATURE_OITHMB_INTEGRATION \
+      OPLUS_FEATURE_PLATFORM \
+      OPLUS_FEATURE_ATLAS
   do
     before=$(grep -c "$feat" "$ENVCFG" 2>/dev/null || echo 0)
     # delete whole lines whose only content is the feature name plus optional
@@ -135,7 +140,12 @@ if [ -f "$FEATURES_MK" ]; then
       OPLUS_FEATURE_SECURE_EXECGUARD \
       OPLUS_FEATURE_SECURE_ROOTGUARD \
       OPLUS_FEATURE_SECURE_MOUNTGUARD \
-      OPLUS_FEATURE_SECURE_KEYINTERFACESGUARD
+      OPLUS_FEATURE_SECURE_KEYINTERFACESGUARD \
+      OPLUS_FEATURE_MULTI_FREEAREA \
+      OPLUS_FEATURE_ORMS \
+      OPLUS_FEATURE_OITHMB_INTEGRATION \
+      OPLUS_FEATURE_PLATFORM \
+      OPLUS_FEATURE_ATLAS
   do
     if grep -qE "^${feat}=" "$FEATURES_MK"; then
       sed -i "s|^${feat}=.*|${feat}:=no|" "$FEATURES_MK"
@@ -174,11 +184,13 @@ if [ ! -f "$f" ]; then
   cat > "$f" <<'LOCKHDR'
 /* shim: vendor header not published by OnePlus
  *
- * include/linux/percpu-rwsem.h calls record_locking_info() guarded by
- * CONFIG_LOCKING_PROTECT (enabled in kona-perf_defconfig). The real
- * implementation lives in vendor/oplus/... which OnePlus never published.
- * Provide a no-op inline so the kernel still builds and behaves normally;
- * this only drops OPLUS lock-contention telemetry, not correctness.
+ * Several core files call into OPLUS locking telemetry guarded by
+ * CONFIG_LOCKING_PROTECT (enabled in kona-perf_defconfig):
+ *   include/linux/percpu-rwsem.h : record_locking_info(current, jiffies)
+ *   kernel/locking/mutex.c       : update_locking_time(jiffies, false)
+ * The real implementations live in vendor/oplus/... which OnePlus never
+ * published. No-op inlines keep the kernel building and behaving normally;
+ * the only loss is OPLUS lock-contention statistics.
  */
 #ifndef _OPLUS_SCHED_ASSIST_LOCKING_H
 #define _OPLUS_SCHED_ASSIST_LOCKING_H
@@ -196,9 +208,16 @@ record_locking_info(struct task_struct *tsk, unsigned long stamp)
 	(void)stamp;
 }
 
+static __always_inline __maybe_unused void
+update_locking_time(unsigned long stamp, bool is_lock)
+{
+	(void)stamp;
+	(void)is_lock;
+}
+
 #endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
 LOCKHDR
-  echo "  wrote record_locking_info shim"
+  echo "  wrote locking shim (record_locking_info, update_locking_time)"
 fi
 echo "--- sched_assist shims in place ---"
 ls -l "$SHIM_DIR" 2>/dev/null || true
