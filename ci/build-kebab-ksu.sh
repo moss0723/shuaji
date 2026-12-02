@@ -118,7 +118,12 @@ add_cfg CONFIG_KALLSYMS_ALL y
 # keep "4.19.157-perf+" so vendor module vermagic still matches
 add_cfg CONFIG_LOCALVERSION '"-perf"'
 
-grep -E '^CONFIG_(KSU|KALLSYMS|LOCALVERSION)' "$DCFG"
+# KernelSU overlayfs mounting needs redirect_dir on 4.x; the stock defconfig
+# leaves it off. Harmless for the rest of the system.
+add_cfg CONFIG_OVERLAY_FS_REDIRECT_DIR y
+add_cfg CONFIG_OVERLAY_FS_REDIRECT_ALWAYS_FOLLOW y
+
+grep -E '^CONFIG_(KSU|KALLSYMS|LOCALVERSION|OVERLAY)' "$DCFG"
 echo "::endgroup::"
 
 # ---------------------------------------------------------------- build
