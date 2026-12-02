@@ -327,7 +327,7 @@ check_locking_protect_wakeup(void *p, void *q)
 }
 
 static __always_inline __maybe_unused void
-pick_locking_thread(void *rq, void **p, void **se)
+pick_locking_thread(void *rq, struct task_struct **p, struct sched_entity **se)
 {
 	(void)rq;
 	(void)p;
@@ -412,8 +412,6 @@ prefer_silver_check_cpu_util(int cpu)
 	(void)cpu;
 	return false;
 }
-__attribute__((weak)) int sysctl_abnormal_enable;
-
 static __always_inline __maybe_unused bool
 check_skip_task_goplus(void *p, int prev_cpu, int new_cpu)
 {
@@ -422,6 +420,15 @@ check_skip_task_goplus(void *p, int prev_cpu, int new_cpu)
 	(void)new_cpu;
 	return false;
 }
+/* ---------------------------------------------------------------------------
+ * sysctls referenced by the OPLUS scheduling paths. The vendor translation
+ * unit that defines them is not published, so provide weak fallbacks: this
+ * avoids duplicate-definition errors and keeps every OPLUS branch inert (0).
+ */
+__attribute__((weak)) int sysctl_prefer_silver;
+__attribute__((weak)) int sysctl_abnormal_enable;
+__attribute__((weak)) int sysctl_sched_assist_enabled;
+__attribute__((weak)) unsigned int sysctl_boost_task_threshold;
 #endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
 LOCKHDR
   echo "  wrote locking shim (record_locking_info, update_locking_time)"
