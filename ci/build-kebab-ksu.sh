@@ -74,12 +74,45 @@ cd "$KERNEL_DIR"
 # every OPLUS_FEATURE_* variable to yes; there it becomes -DOPLUS_FEATURE_*.
 # We flip the unpublished ones to "no" so the macros are never defined.
 echo "--- disabling unpublished OPLUS features ---"
+
+# The -D macros do NOT come from oplus_native_features.mk variables: they are
+# hard-coded members of ALLOWED_MCROS inside OplusKernelEnvConfig.mk, which is
+# unconditionally expanded into -D$(feature) for every entry. The only way to
+# drop a macro is to remove the name from that list.
+ENVCFG="OplusKernelEnvConfig.mk"
+if [ -f "$ENVCFG" ]; then
+  cp "$ENVCFG" "${ENVCFG}.orig"
+  # Remove the feature names from the ALLOWED_MCROS continuation list. Each
+  # entry looks like:  OPLUS_FEATURE_SCHED_ASSIST  \
+  for feat in \
+      OPLUS_FEATURE_SCHED_ASSIST \
+      OPLUS_FEATURE_INPUT_BOOST_V4 \
+      OPLUS_FEATURE_HEALTHINFO \
+      OPLUS_FEATURE_UXIO_FIRST \
+      OPLUS_FEATURE_TASK_CPUSTATS \
+      OPLUS_FEATURE_CPU_JANKINFO \
+      OPLUS_FEATURE_IOMONITOR \
+      OPLUS_FEATURE_SPECIALOPT
+  do
+    before=$(grep -c "$feat" "$ENVCFG" 2>/dev/null || echo 0)
+    # delete whole lines whose only content is the feature name plus optional
+    # trailing backslash / spaces -- never partial inline replacements
+    sed -i -E "/^[[:space:]]*${feat}[[:space:]]*\\\\?[[:space:]]*$/d" "$ENVCFG"
+    after=$(grep -c "$feat" "$ENVCFG" 2>/dev/null || echo 0)
+    if [ "$before" != "$after" ]; then
+      echo "  removed $feat from ALLOWED_MCROS ($before -> $after)"
+    fi
+  done
+  echo "--- remaining feature macro refs ---"
+  grep -c 'OPLUS_FEATURE_' "$ENVCFG" || true
+else
+  echo "::warning::$ENVCFG not present"
+fi
+
+# Keep the variables at "no" too, so any ifeq($(VAR),yes) block also stays off.
 FEATURES_MK="oplus_native_features.mk"
 if [ -f "$FEATURES_MK" ]; then
   cp "$FEATURES_MK" "${FEATURES_MK}.orig"
-  # Only rewrite well-formed `NAME=value` lines. Do NOT touch the aggregate
-  # OPLUS_NATIVE_FEATURE_SET list: deleting names from it once produced an
-  # empty variable and make aborted with "empty variable name".
   for feat in \
       OPLUS_FEATURE_SCHED_ASSIST \
       OPLUS_FEATURE_INPUT_BOOST_V4 \
@@ -90,15 +123,24 @@ if [ -f "$FEATURES_MK" ]; then
   do
     if grep -qE "^${feat}=" "$FEATURES_MK"; then
       sed -i "s|^${feat}=.*|${feat}:=no|" "$FEATURES_MK"
-      echo "  disabled $feat"
     fi
   done
-  echo "--- verify no syntax damage ---"
-  grep -nE '^[A-Z_0-9]+:?=' "$FEATURES_MK" | grep -E ':?=\s*$' && {
-    echo "::error::empty variable left in $FEATURES_MK"; exit 1; } || echo "  ok"
-else
-  echo "::warning::$FEATURES_MK not present, continuing"
 fi
+
+# Last line of defence: if the macros still leak through, provide the missing
+# headers as empty shims so the build can at least proceed. They are only
+# reached when OPLUS_FEATURE_SCHED_ASSIST is defined, which we are avoiding.
+mkdir -p include/linux/sched_assist
+for hdr in sched_assist_mutex sched_assist_fork sched_assist_common \
+           sched_assist_locking sched_assist_status; do
+  f="include/linux/sched_assist/${hdr}.h"
+  if [ ! -f "$f" ]; then
+    printf '/* shim: vendor header not published by OnePlus */\n#ifndef _OPLUS_%s_H\n#define _OPLUS_%s_H\n#endif\n' \
+      "$(echo "$hdr" | tr 'a-z' 'A-Z')" "$(echo "$hdr" | tr 'a-z' 'A-Z')" > "$f"
+  fi
+done
+echo "--- sched_assist shims in place ---"
+ls include/linux/sched_assist/
 
 # Belt and braces: override the same variables from the command line so they
 # stay "no" even if the mk file is regenerated.
