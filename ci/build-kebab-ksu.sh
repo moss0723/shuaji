@@ -219,8 +219,72 @@ update_locking_time(unsigned long stamp, bool is_lock)
 LOCKHDR
   echo "  wrote locking shim (record_locking_info, update_locking_time)"
 fi
+# fs/Makefile builds both osdcardfs/ and sdcardfs/ when CONFIG_SDCARD_FS=y.
+# fs/osdcardfs is a dangling link to ../../../vendor/oplus/kernel_4.19/sdcardfs
+# (never published); the real, complete implementation is fs/sdcardfs.
+# Drop only the osdcardfs line so /sdcard keeps working via sdcardfs.
+if [ -f fs/Makefile ]; then
+  sed -i -E 's|^[[:space:]]*obj-\$\(CONFIG_SDCARD_FS\)[[:space:]]*\+=[[:space:]]*osdcardfs/[[:space:]]*$||' fs/Makefile
+  # collapse any blank lines left behind
+  sed -i '/^[[:space:]]*$/d' fs/Makefile
+  echo "--- fs/Makefile sdcardfs refs ---"
+  grep -n 'sdcardfs' fs/Makefile || true
+fi
+if [ -L fs/osdcardfs ] || [ -f fs/osdcardfs ]; then rm -f fs/osdcardfs; fi
+mkdir -p fs/osdcardfs
+[ -f fs/osdcardfs/Makefile ] || printf '# placeholder: real implementation lives in fs/sdcardfs\n' > fs/osdcardfs/Makefile
+
 echo "--- sched_assist shims in place ---"
 ls -l "$SHIM_DIR" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# kernel/irq/cpuhotplug.c includes <soc/oplus/system/oplus_project.h>
+# unconditionally and calls get_eng_version() / oplus_daily_build().
+# That header ships only in the private vendor tree. Provide a shim that makes
+# the logic take the "normal user build" branch.
+PROJ_HDR_DIR="include/soc/oplus/system"
+mkdir -p "$PROJ_HDR_DIR"
+if [ ! -f "$PROJ_HDR_DIR/oplus_project.h" ]; then
+  cat > "$PROJ_HDR_DIR/oplus_project.h" <<'PROJHDR'
+/* shim: vendor header not published by OnePlus
+ *
+ * kernel/irq/cpuhotplug.c includes this unconditionally and asks whether the
+ * device is an engineering/aging build. The real header lives in the private
+ * vendor tree; we report a normal user build so the driver keeps standard
+ * behaviour.
+ */
+#ifndef _OPLUS_PROJECT_SHIM_H
+#define _OPLUS_PROJECT_SHIM_H
+
+enum oplus_eng_version {
+	AGING = 0,
+	NORMAL = 1,
+	UNKNOWN_VERSION = 2,
+};
+
+static inline enum oplus_eng_version get_eng_version(void)
+{
+	return NORMAL;
+}
+
+static inline bool oplus_daily_build(void)
+{
+	return false;
+}
+
+#endif /* _OPLUS_PROJECT_SHIM_H */
+PROJHDR
+  echo "  wrote oplus_project.h shim"
+fi
+
+# mm/vmscan.c calls proc_create() but never includes <linux/proc_fs.h>
+# (upstream relied on a transitive include that the vendor patch removed).
+if ! grep -q 'linux/proc_fs.h' mm/vmscan.c 2>/dev/null; then
+  if grep -q 'proc_create' mm/vmscan.c 2>/dev/null; then
+    sed -i '0,/#include <linux\/mm.h>/s||#include <linux/mm.h>\n#include <linux/proc_fs.h>|' mm/vmscan.c
+    echo "  added <linux/proc_fs.h> to mm/vmscan.c"
+  fi
+fi
 
 # Belt and braces: override the same variables from the command line so they
 # stay "no" even if the mk file is regenerated.
