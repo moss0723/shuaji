@@ -1,0 +1,51 @@
+name: Build KernelSU-Next kernel for OnePlus 8T (kebab)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_ref:
+        description: "KernelSU-Next branch/tag"
+        required: false
+        default: "legacy"
+      kernel_ref:
+        description: "OnePlusOSS kernel branch"
+        required: false
+        default: "oneplus/sm8250_t_13.1_op8"
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          # 32-bit multilib packages conflict on ubuntu-22.04 and are not needed
+          # for an arm64-only 4.19 kernel build.
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex \
+            git gnupg gperf libelf-dev libssl-dev libxml2 libxml2-utils \
+            lzop rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
+            python3 cpio kmod device-tree-compiler liblz4-tool \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          aarch64-linux-gnu-gcc --version | head -1
+
+      - name: Build kernel with KernelSU-Next
+        env:
+          KSU_REF: ${{ github.event.inputs.ksu_ref || 'legacy' }}
+          KERNEL_REF: ${{ github.event.inputs.kernel_ref || 'oneplus/sm8250_t_13.1_op8' }}
+        run: |
+          chmod +x ci/build-kebab-ksu.sh
+          bash ci/build-kebab-ksu.sh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kebab-ksu-kernel
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
