@@ -383,6 +383,33 @@ trace_sched_cpu_sel(void *p, unsigned long task_boost,
 	(void)task_boost_policy; (void)task_util; (void)cpu_util;
 	(void)is_ux; (void)fits;
 }
+/* constants referenced by the OPLUS abnormal-task heuristics in fair.c */
+#ifndef ABNORMAL_THRESHOLD
+#define ABNORMAL_THRESHOLD	10
+#endif
+#ifndef ABNORMAL_TIME
+#define ABNORMAL_TIME		8
+#endif
+
+static __always_inline __maybe_unused bool
+test_task_uid(void *p)
+{
+	(void)p;
+	return false;
+}
+
+static __always_inline __maybe_unused void
+set_task_state(void *p)
+{
+	(void)p;
+}
+
+static __always_inline __maybe_unused bool
+prefer_silver_check_cpu_util(int cpu)
+{
+	(void)cpu;
+	return false;
+}
 #endif /* _OPLUS_SCHED_ASSIST_LOCKING_H */
 LOCKHDR
   echo "  wrote locking shim (record_locking_info, update_locking_time)"
