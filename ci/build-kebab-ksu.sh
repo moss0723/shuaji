@@ -58,6 +58,20 @@ echo "::endgroup::"
 # ---------------------------------------------------------------- KernelSU
 echo "::group::integrate KernelSU-Next"
 cd "$KERNEL_DIR"
+
+# ---------------------------------------------------------------------------
+# OnePlus OSS tree is incomplete: init/Kconfig does an unconditional
+# `source "kernel/sched_assist/Kconfig"` (and kernel/tuning/Kconfig) while the
+# directories ship without a Kconfig file. kconfig then aborts with
+#   init/Kconfig:772: can't open file "kernel/sched_assist/Kconfig"
+# Create empty stubs so configuration can proceed.
+for d in kernel/sched_assist kernel/tuning; do
+  if [ -d "$d" ] && [ ! -f "$d/Kconfig" ]; then
+    echo "stubbing missing $d/Kconfig"
+    printf '# placeholder: OnePlus OSS ships the directory without a Kconfig\n' > "$d/Kconfig"
+  fi
+done
+
 if [ ! -d KernelSU-Next/.git ]; then
   git clone --depth=1 --single-branch --branch "$KSU_REF" "$KSU_REPO" KernelSU-Next
 else
