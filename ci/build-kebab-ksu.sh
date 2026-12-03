@@ -125,7 +125,14 @@ if [ -f "$ENVCFG" ]; then
       OPLUS_FEATURE_MIDAS \
       OPLUS_FEATURE_THEIA \
       OPLUS_FEATURE_TPD \
-      OPLUS_FEATURE_SENSOR
+      OPLUS_FEATURE_SENSOR \
+      OPLUS_BUG_STABILITY \
+      OPLUS_BUG_DEBUG \
+      OPLUS_BUG_COMPATIBILITY \
+      OPLUS_FEATURE_LOWMEM_DBG \
+      OPLUS_FEATURE_CRITICAL_LOG \
+      OPLUS_FEATURE_BINDER_MONITOR \
+      OPLUS_FEATURE_SURROUND_AUDIO 
   do
     before=$(grep -c "$feat" "$ENVCFG" 2>/dev/null || echo 0)
     # delete whole lines whose only content is the feature name plus optional
@@ -184,7 +191,14 @@ if [ -f "$FEATURES_MK" ]; then
       OPLUS_FEATURE_MIDAS \
       OPLUS_FEATURE_THEIA \
       OPLUS_FEATURE_TPD \
-      OPLUS_FEATURE_SENSOR
+      OPLUS_FEATURE_SENSOR \
+      OPLUS_BUG_STABILITY \
+      OPLUS_BUG_DEBUG \
+      OPLUS_BUG_COMPATIBILITY \
+      OPLUS_FEATURE_LOWMEM_DBG \
+      OPLUS_FEATURE_CRITICAL_LOG \
+      OPLUS_FEATURE_BINDER_MONITOR \
+      OPLUS_FEATURE_SURROUND_AUDIO 
   do
     if grep -qE "^${feat}=" "$FEATURES_MK"; then
       sed -i "s|^${feat}=.*|${feat}:=no|" "$FEATURES_MK"
