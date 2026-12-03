@@ -1,4 +1,4 @@
-name: Build KernelSU-Next kernel for OnePlus 8T (kebab)
+name: Build KernelSU-Next kernel for OnePlus 8T (LineageOS 23.2)
 
 on:
   workflow_dispatch:
@@ -8,11 +8,9 @@ on:
         required: false
         default: "legacy"
       kernel_ref:
-        description: "OnePlusOSS kernel branch"
+        description: "LineageOS kernel branch"
         required: false
-        default: "oneplus/sm8250_t_13.1_op8"
-  push:
-    branches: [ main ]
+        default: "lineage-23.2"
 
 jobs:
   build:
@@ -24,8 +22,6 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          # 32-bit multilib packages conflict on ubuntu-22.04 and are not needed
-          # for an arm64-only 4.19 kernel build.
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache curl flex \
             git gnupg gperf libelf-dev libssl-dev libxml2 libxml2-utils \
@@ -34,39 +30,18 @@ jobs:
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
           aarch64-linux-gnu-gcc --version | head -1
 
-      - name: Fetch clang 10.0.7 toolchain
-        run: |
-          # clang-r353983c == clang 10.0.7, the exact version OnePlus used to
-          # build the shipped 4.19.157-perf kernel. Matching it keeps vermagic
-          # and modversions CRCs aligned with the vendor modules.
-          mkdir -p "$GITHUB_WORKSPACE/toolchain"
-          URLS=(
-            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-10.0.0_r47/clang-r353983c.tar.gz"
-            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android10-release/clang-r353983c.tar.gz"
-            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android10-mainline-release/clang-r353983c.tar.gz"
-          )
-          ok=0
-          for u in "${URLS[@]}"; do
-            echo "trying $u"
-            if curl -fsSL --retry 2 --connect-timeout 30 --max-time 600 -o /tmp/clang.tar.gz "$u"; then
-              if tar -xzf /tmp/clang.tar.gz -C "$GITHUB_WORKSPACE/toolchain"; then ok=1; break; fi
-            fi
-          done
-          [ "$ok" = "1" ] || { echo "::error::clang download failed"; exit 1; }
-          "$GITHUB_WORKSPACE/toolchain/bin/clang" --version | head -2
-
       - name: Build kernel with KernelSU-Next
         env:
           KSU_REF: ${{ github.event.inputs.ksu_ref || 'legacy' }}
-          KERNEL_REF: ${{ github.event.inputs.kernel_ref || 'oneplus/sm8250_t_13.1_op8' }}
+          KERNEL_REF: ${{ github.event.inputs.kernel_ref || 'lineage-23.2' }}
         run: |
-          chmod +x ci/build-kebab-ksu.sh
-          bash ci/build-kebab-ksu.sh
+          chmod +x ci/build-los-ksu.sh
+          bash ci/build-los-ksu.sh
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kebab-ksu-kernel
+          name: kebab-los-ksu-kernel
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
