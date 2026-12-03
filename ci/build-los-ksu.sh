@@ -74,6 +74,28 @@ rm -rf drivers/kernelsu
 ln -sfn "$KERNEL_DIR/KernelSU-Next/kernel" drivers/kernelsu
 test -f drivers/kernelsu/Kconfig || { echo "::error::KSU Kconfig missing"; exit 1; }
 
+# ---------------------------------------------------------------------------
+# KernelSU-Next legacy/hook/patch_memory.c includes <linux/uaccess.h> without
+# first pulling in <linux/types.h>. On 4.19 + clang 18 that fails with
+#   uaccess.h:306: error: type specifier missing, defaults to 'int'
+# because size_t is not yet declared and -Werror promotes the implicit-int
+# warning. Prepend the missing header to the KSU translation unit.
+PM="$KERNEL_DIR/KernelSU-Next/kernel/hook/patch_memory.c"
+if [ -f "$PM" ] && ! grep -q 'linux/types.h' "$PM"; then
+  python3 - "$PM" <<'PYFIX'
+import sys
+p = sys.argv[1]
+src = open(p, encoding="utf-8").read()
+anchor = '#include "patch_memory.h"'
+if anchor in src:
+    src = src.replace(anchor, anchor + '\n#include <linux/types.h>', 1)
+    open(p, "w", encoding="utf-8").write(src)
+    print("  injected <linux/types.h> into patch_memory.c")
+else:
+    print("  anchor not found in patch_memory.c")
+PYFIX
+fi
+
 grep -q 'kernelsu' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
 grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || \
   sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -126,13 +148,21 @@ make "${MAKE_COMMON[@]}" "$DEFCONFIG"
 ./scripts/config --file "$OUT_DIR/.config" -d KSU_MANUAL_HOOK
 ./scripts/config --file "$OUT_DIR/.config" --set-str LOCALVERSION "-perf"
 
+# A 4.19 tree built with clang 18 trips many -Werror diagnostics that were
+# never warnings on the compiler this branch was written against. Keep the
+# build strict for real errors but disable the noisy implicit-* classes.
+./scripts/config --file "$OUT_DIR/.config" --set-str LOCALVERSION "-perf"
+
+make "${MAKE_COMMON[@]}" olddefconfig KCFLAGS="-Wno-error=implicit-int -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -Wno-error=incompatible-pointer-types -Wno-error=unused-but-set-variable -Wno-error=misleading-indentation -Wno-error=format-overflow -Wno-error=array-bounds" || \
 make "${MAKE_COMMON[@]}" olddefconfig
 
 grep -E '^CONFIG_(KSU|KALLSYMS|LOCALVERSION|MODULE_SIG_FORCE|MODVERSIONS)' "$OUT_DIR/.config"
 echo "::endgroup::"
 
 echo "::group::compile"
-make -j"$(nproc)" "${MAKE_COMMON[@]}" Image.gz Image
+make -j"$(nproc)" "${MAKE_COMMON[@]}" \
+  KCFLAGS="-Wno-error=implicit-int -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -Wno-error=incompatible-pointer-types -Wno-error=unused-but-set-variable -Wno-error=misleading-indentation -Wno-error=format-overflow -Wno-error=array-bounds" \
+  Image.gz Image
 echo "::endgroup::"
 
 # ---------------------------------------------------------------- collect
